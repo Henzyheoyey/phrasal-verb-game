@@ -92,7 +92,7 @@ function intro(ctx) {
     }, h('b', {}, title), h('span', {}, sub)));
 
     const limitRow = h('div', { class: 'limit-row' });
-    const howto = h('p', { class: 'howto' });
+    const howto = h('div', { class: 'howto' });
 
     const sync = () => {
       kindBtns.forEach((b, i) => b.classList.toggle('on', ['phrase', 'sentence'][i] === kind));
@@ -105,7 +105,15 @@ function intro(ctx) {
       howto.replaceChildren(...(kind === 'phrase'
         ? ['한글 뜻이 뜨면 ', h('b', {}, `${limits.phrase}초 안에`), ' 영어 구동사를 말하기 시작하세요.']
         : ['한글 문장이 뜨면 ', h('b', {}, `${limits.sentence}초 안에`), ' 영어로 말하기 시작하세요.', h('br'),
-          '구동사를 넣어서 말하면 통과! 원문과 얼마나 비슷한지도 알려 줘요.']));
+          '구동사를 넣어서 말하면 통과! 원문과 얼마나 비슷한지도 알려 줘요.',
+          h('div', { class: 'grammar-box rules' },
+            h('div', { class: 'gb-title' }, `✏️ 문법 체크 — 큰 실수는 ½점${mode === 'mic' ? '' : ' (🎤 마이크 채점일 때)'}`),
+            [['시제', '원문이 과거면 과거로 → came up with'],
+              ['주어-동사 일치', 'he gives up · they give up · it doesn’t'],
+              ['동사원형', 'didn’t / can / to 뒤엔 원형 → didn’t give up'],
+              ['동사 형태', 'be·have 뒤 → is giving up · has given up'],
+            ].map(([k, v]) => h('div', { class: 'gb-row' }, h('b', {}, k), ' ', v))),
+        ]));
     };
     sync();
 

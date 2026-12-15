@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --port 5190",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy": "sh scripts/deploy-pages.sh"
   },
   "devDependencies": {
     "vite": "^6.0.0"

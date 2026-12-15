@@ -12,6 +12,10 @@
 - 범위(알파벳), 오답만 풀기, 단어장(검색), 발음 듣기(TTS), 효과음.
 - 학습 기록은 이 브라우저(localStorage)에만 저장돼요.
 
+## 플레이
+
+https://henzyheoyey.github.io/phrasal-verb-game/
+
 ## 실행
 
 ```bash
@@ -27,3 +31,5 @@ npm run dev
 시트 내용은 저작권이 있는 자료(무단 배포 불가)라서 이 폴더에 복사해 두지 않고, 실행할 때마다
 `src/data.js` 의 `SHEET_ID` 시트를 CSV로 불러와요. 오프라인용 사본은 브라우저에만 캐시돼요.
 같은 이유로 공개 배포(GitHub Pages 등)는 하지 않는 게 좋아요.
+
+GitHub Pages 배포: `npm run deploy`

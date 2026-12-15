@@ -1,7 +1,8 @@
 import { loadEntries } from './data.js';
 import * as P from './progress.js';
 import { h, shuffle, weightedSample } from './util.js';
-import { speak, stopSpeaking } from './speech.js';
+import { speak, stopSpeaking, pickVoice } from './speech.js';
+import { voiceSelect, bestIsNatural } from './voices.js';
 import { person } from './characters.js';
 import { entryCard, modal, confirmDialog, toast } from './ui.js';
 import { sfx } from './sfx.js';
@@ -369,6 +370,16 @@ function openSettings() {
   const close = modal(h('div', { class: 'settings' },
     h('h2', {}, '설정'),
     row('tts', '영어 발음 자동 재생', '정답이 나오면 원어민 발음으로 읽어 줘요'),
+    h('div', { class: 'voice-row' },
+      h('b', {}, '🗣️ 영어 목소리'),
+      voiceSelect({
+        lang: 'en-US', value: s.voiceName, autoLabel: '자동 (가장 자연스러운 것)',
+        onChange: (name) => { P.setSetting('voiceName', name); pickVoice(); speak('Never give up. You can pull it off!', { force: true }); },
+      }),
+      h('small', {}, bestIsNatural('en-US')
+        ? '★ = 자연스러운 목소리'
+        : '이 기기에는 기본 목소리만 있어요. 크롬·엣지로 열거나, 고품질(Premium) 영어 음성을 내려받으면 훨씬 자연스러워요 (맥: 시스템 설정 → 손쉬운 사용 → 읽기 및 말하기 → 시스템 음성 → 음성 관리 · 아이폰: 설정 → 손쉬운 사용 → 읽기 및 말하기 → 음성 → 영어).'),
+    ),
     row('sfx', '효과음', '정답·오답 소리'),
     h('button', { class: 'btn ghost', type: 'button', onclick: () => speak('Never give up. You can pull it off!', { force: true }) }, '🔊 발음 테스트'),
     h('button', {

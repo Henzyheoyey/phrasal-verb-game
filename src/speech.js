@@ -1,21 +1,14 @@
 // 영어 발음 듣기(TTS)와 음성 인식(STT)
 import { settings } from './progress.js';
+import { chooseVoice, onVoicesChanged } from './voices.js';
 import { verbForms, particleAlternatives } from './data.js';
 
 // ---------- TTS ----------
+// 기기에 있는 목소리 중 가장 자연스러운 것(프리미엄·Natural·Google 음성)을 골라요
 const hasTTS = typeof window !== 'undefined' && 'speechSynthesis' in window;
 let voice = null;
-const PREFERRED = ['Samantha', 'Google US English', 'Microsoft Aria', 'Microsoft Jenny', 'Alex', 'Allison', 'Ava', 'Nicky'];
-
-function pickVoice() {
-  if (!hasTTS) return;
-  const vs = speechSynthesis.getVoices().filter((v) => /^en[-_]US/i.test(v.lang));
-  voice = PREFERRED.map((n) => vs.find((v) => v.name.includes(n))).find(Boolean) || vs[0] || null;
-}
-if (hasTTS) {
-  pickVoice();
-  speechSynthesis.addEventListener?.('voiceschanged', pickVoice);
-}
+export function pickVoice() { voice = chooseVoice('en-US', settings().voiceName); }
+onVoicesChanged(pickVoice);
 
 export function speak(text, { force = false, rate = 0.92 } = {}) {
   return new Promise((resolve) => {

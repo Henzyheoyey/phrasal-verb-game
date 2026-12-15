@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS = {
   sentenceLimit: 5, // 2단계 제한 시간(초) — 문장으로 말하기
   voiceKind: 'phrase', // 'phrase' | 'sentence'
   voiceMode: 'mic', // 'mic' | 'self'
+  voiceName: '',    // 설정에서 고른 영어 목소리 ('' = 가장 자연스러운 것 자동)
   letters: [],      // 비어 있으면 전체
   wrongOnly: false, // 틀린 것만
   learnedOnly: true, // 2·3단계: 1단계에서 익힌 구동사만

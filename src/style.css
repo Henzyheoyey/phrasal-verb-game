@@ -380,3 +380,9 @@ button.person:hover .board { transform: translateY(-2px); }
 .mk-chip b { font-family: var(--en); font-weight: 600; }
 .mk-chip small { font-size: 11px; color: var(--ink2); max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-chip:active { transform: scale(.95); }
+
+/* settings · voice picker */
+.voice-row { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 4px 0; }
+.voice-row b { font-size: 15px; }
+.voice-row small { font-size: 12px; color: var(--ink2); line-height: 1.5; word-break: keep-all; }
+.voice-select { width: 100%; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--line); background: #fff; font: inherit; font-size: 15px; color: var(--ink); }

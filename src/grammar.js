@@ -13,6 +13,9 @@ const HAVE = new Set(['have', 'has', 'had', 'ive', 'youve', 'weve', 'theyve']);
 const ADV = new Set(['not', 'never', 'always', 'often', 'usually', 'really', 'just', 'also', 'finally', 'eventually',
   'already', 'still', 'sometimes', 'quickly', 'actually', 'even', 'only', 'soon', 'easily', 'completely', 'totally']);
 const THIRD = new Set(['he', 'she', 'it']);
+// 뒤에 to + 동사원형이 와야 하는 동사 (want go → want to go)
+const NEEDS_TO = new Set(['want', 'wants', 'wanted', 'need', 'needs', 'needed', 'decide', 'decides', 'decided',
+  'plan', 'plans', 'planned', 'hope', 'hopes', 'hoped', 'try', 'tries', 'tried', 'forgot', 'forget', 'learn', 'learned']);
 const NON3 = new Set(['i', 'you', 'we', 'they']);
 // 과거형이 원형과 같은 동사 (he put off = 과거일 수 있음)
 const SAME_PAST = new Set(['put', 'set', 'cut', 'let', 'shut', 'hit', 'quit', 'read', 'cost', 'hurt', 'spread', 'split',
@@ -88,6 +91,10 @@ export function grammarIssues(said, entry) {
   const inverted = (THIRD.has(prev.word) || NON3.has(prev.word)) && (AUX.has(subjectBefore) || BE.has(subjectBefore));
   const base = `${v} ${particle}`;
 
+  if (NEEDS_TO.has(prev.word) && form !== 'ing') {
+    add('to 빠짐', `${prev.word} 뒤에는 to + 동사원형 → “${prev.word} to ${base}”`);
+    return out;
+  }
   if (AUX.has(prev.word)) {
     if (form === 's' || form === 'ing' || (form === 'past' && !SAME_PAST.has(v)))
       add('동사원형', `${prev.word.replace(/nt$/, 'n’t')} 뒤에는 동사원형 → “${prev.word.replace(/nt$/, 'n’t')} ${base}”`);
@@ -149,4 +156,46 @@ export function bestGrammar(transcripts, entry) {
     if (!issues.length) break;
   }
   return best || [];
+}
+
+// ---------- 문장 전체 문법: LanguageTool (무료 공개 문법 검사기) ----------
+// 내가 말한 문장(인식된 글자)만 보내요. 응답이 늦거나 실패하면 규칙 검사만 써요.
+const LT_URL = 'https://api.languagetool.org/v2/check';
+const LT_LABEL = (id) => (/AGR|AGREEMENT|BASE_FORM|_VB|_VBZ|HAVE_PART|DID_BASEFORM|MD_BASEFORM|TO_NON_BASE|NON3PRS|3SG/i.test(id) ? '주어-동사 일치' : '문법');
+
+export async function ltIssues(said, entry, timeoutMs = 2500) {
+  const text = said.trim().replace(/^./, (c) => c.toUpperCase()).replace(/[.?!]*$/, '.');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(LT_URL, {
+      method: 'POST', signal: ctrl.signal,
+      body: new URLSearchParams({ text, language: 'en-US', enabledOnly: 'false' }),
+    });
+    if (!res.ok) return [];
+    const { matches = [] } = await res.json();
+    const forms = verbForms(entry.verb.toLowerCase());
+    return matches
+      .filter((m) => m.rule?.category?.id === 'GRAMMAR')
+      .map((m) => {
+        const word = text.slice(m.offset, m.offset + m.length);
+        const fix = m.replacements?.[0]?.value;
+        return { label: LT_LABEL(m.rule.id), word: word.toLowerCase(), onVerb: forms.has(word.toLowerCase()),
+          text: fix ? `‘${word}’ → ‘${fix}’` : `‘${word}’ — ${m.shortMessage || m.message}` };
+      });
+  } catch { return []; } finally { clearTimeout(timer); }
+}
+
+// 규칙 검사 + LanguageTool을 합쳐요 (구동사 자리의 같은 실수는 규칙 쪽 한국어 설명만)
+export async function checkGrammar(transcripts, entry) {
+  const rules = bestGrammar(transcripts, entry);
+  if (typeof fetch !== 'function' || !transcripts[0]) return rules;
+  const lt = await ltIssues(transcripts[0], entry);
+  const merged = [...rules];
+  for (const x of lt) {
+    if (x.onVerb && rules.length) continue;
+    if (merged.some((m) => m.text === x.text)) continue;
+    merged.push({ label: x.label, text: x.text });
+  }
+  return merged.slice(0, 3);
 }

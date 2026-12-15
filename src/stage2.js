@@ -3,7 +3,7 @@
 //  - 문장으로: ‘그 사람이 나한테 데이트 신청했어!’ → “He asked me out!” (구동사를 넣어 말하면 통과)
 import { h, sleep } from './util.js';
 import { speak, stopSpeaking, canRecognize, createRecognizer, voiceMatch } from './speech.js';
-import { bestGrammar } from './grammar.js';
+import { checkGrammar } from './grammar.js';
 import { sfx } from './sfx.js';
 import { burst, toast, exampleEl } from './ui.js';
 import * as P from './progress.js';
@@ -38,9 +38,9 @@ export async function play(ctx) {
     let r = q.mode === 'mic' ? await askMic(ctx, entry, q, ui) : await askSelf(ctx, entry, q, ui);
     if (!ctx.alive()) return;
     if (r.error) {
-      toast(errorText(r.error));
+      toast(errorText(r.error), 5500);
       opts.mode = q.mode = 'self';
-      P.setSetting('voiceMode', 'self');
+      // 이번 판만 ‘속으로’로 — 저장하지 않아서 다음 판은 다시 🎤로 시작해요
       ui.reset();
       r = await askSelf(ctx, entry, q, ui);
       if (!ctx.alive()) return;
@@ -61,10 +61,11 @@ export async function play(ctx) {
 }
 
 function errorText(err) {
-  if (err === 'not-allowed' || err === 'service-not-allowed') return '마이크 권한이 없어서 ‘속으로 말하기’로 바꿨어요';
-  if (err === 'audio-capture') return '마이크를 찾지 못해서 ‘속으로 말하기’로 바꿨어요';
-  if (err === 'network') return '음성 인식 서버에 연결하지 못해서 ‘속으로 말하기’로 바꿨어요';
-  return '음성 인식을 시작하지 못해서 ‘속으로 말하기’로 바꿨어요';
+  const tail = ' — 이번 판은 ‘속으로’로 해요. 문장·문법 채점은 크롬/사파리에서 🎤 마이크로!';
+  if (err === 'not-allowed' || err === 'service-not-allowed') return '마이크를 쓸 수 없어요 (권한 차단)' + tail;
+  if (err === 'audio-capture') return '마이크를 찾지 못했어요' + tail;
+  if (err === 'network') return '음성 인식 서버에 연결하지 못했어요' + tail;
+  return '음성 인식을 시작하지 못했어요' + tail;
 }
 
 // ---------- 시작 전 안내 ----------
@@ -311,7 +312,7 @@ function askMic(ctx, entry, q, ui) {
   const sentence = q.kind === 'sentence';
   const limitMs = q.limit * 1000;
   return new Promise((resolve) => {
-    let t0 = null, speechAt = null, done = false, heardText = '', pending = false;
+    let t0 = null, speechAt = null, done = false, heardText = '', pending = false, grading = false;
     let finals = ''; // 문장 모드: 확정된 문장들을 이어 붙임
     let deadlineTimer = 0, graceTimer = 0, readyTimer = 0, quietTimer = 0, silenceTimer = 0, maxTimer = 0;
     let rec;
@@ -368,7 +369,7 @@ function askMic(ctx, entry, q, ui) {
       start: () => { readyTimer = setTimeout(ready, 1200); },
       speechStart: () => { if (t0 != null) { markSpeech(performance.now() - t0); clearTimeout(silenceTimer); } },
       result: (alts, isFinal) => {
-        if (t0 == null || done) return;
+        if (t0 == null || done || grading) return;
         const now = performance.now() - t0;
         markSpeech(Math.max(0, now - 450));
         pending = !isFinal;
@@ -389,15 +390,22 @@ function askMic(ctx, entry, q, ui) {
         const hit = voiceMatch(alts, entry, 3) || voiceMatch([heardText], entry, 3);
         const prevFinals = finals;
         finals = heardText;
-        // 문법: 인식 후보 중 가장 괜찮은 것으로 (인식 오류로 깎이지 않게)
-        if (hit) judge(true, { grammar: bestGrammar([heardText, ...alts.map((a) => `${prevFinals} ${a}`.trim())], entry) });
+        // 문법: 규칙 검사 + 문장 전체 검사(LanguageTool). 인식 후보 중 가장 괜찮은 것으로
+        if (hit) {
+          grading = true;
+          [silenceTimer, maxTimer].forEach(clearTimeout);
+          try { rec.abort(); } catch { /* */ }
+          ui.setStatus('✏️ 문법 확인 중…');
+          checkGrammar([heardText, ...alts.map((a) => `${prevFinals} ${a}`.trim())], entry)
+            .then((grammar) => judge(true, { grammar }));
+        }
         else silenceTimer = setTimeout(() => finish({ ok: false }), SENTENCE_SILENCE_MS);
       },
       error: (err) => {
         if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(err)) finish({ error: err });
       },
       end: () => {
-        if (done) return;
+        if (done || grading) return;
         if (t0 == null) { finish({ error: 'start-failed' }); return; }
         // 아직 시간이 남았는데 인식이 먼저 끝나면 다시 듣기
         const budget = sentence ? limitMs + SENTENCE_MAX_MS : limitMs + GRACE_MS;

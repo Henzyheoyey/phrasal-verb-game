@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS = {
   voiceMode: 'mic', // 'mic' | 'self'
   letters: [],      // 비어 있으면 전체
   wrongOnly: false, // 틀린 것만
+  learnedOnly: true, // 2·3단계: 1단계에서 익힌 구동사만
 };
 
 let state = load();
@@ -39,10 +40,14 @@ export function record(id, stage, ok) {
 
 export function itemStage(id, stage) { return state.items[id]?.['s' + stage] || null; }
 
-export function isWrong(id) {
+export function isWrong(id, stage) {
   const it = state.items[id];
-  return !!it && [1, 2, 3].some((n) => it['s' + n]?.last === false);
+  if (!it) return false;
+  return stage ? it['s' + stage]?.last === false : [1, 2, 3].some((n) => it['s' + n]?.last === false);
 }
+
+// 1단계(짝 맞추기)에서 한 번이라도 만나 본 구동사
+export const learned = (id) => !!itemStage(id, 1);
 
 export function stageSummary(entries, stage) {
   let tried = 0, ok = 0;

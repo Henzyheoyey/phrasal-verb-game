@@ -366,3 +366,17 @@ button.person:hover .board { transform: translateY(-2px); }
 .answer.small { font-size: 20px; }
 .answer.small span { font-family: var(--font); font-size: 14px; color: var(--ink2); font-weight: 600; }
 .match-pct { font-size: 13px; font-weight: 700; color: var(--s2); background: var(--s2-soft); padding: 4px 10px; border-radius: 999px; }
+
+/* 범위 화면 · 내 오답 */
+.mistakes { background: var(--bad-soft); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.mk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mk-head h3 { font-size: 15px; margin: 0; }
+.mk-head .chip { font-size: 12px; padding: 4px 10px; }
+.mk-group { display: flex; flex-direction: column; gap: 5px; }
+.mk-title { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; color: var(--ink2); }
+.mk-go { font-size: 12px; font-weight: 800; color: #fff; background: var(--bad); border-radius: 999px; padding: 4px 10px; }
+.mk-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 132px; overflow-y: auto; }
+.mk-chip { display: inline-flex; align-items: baseline; gap: 5px; background: #fff; border-radius: 9px; padding: 4px 9px; font-size: 14px; }
+.mk-chip b { font-family: var(--en); font-weight: 600; }
+.mk-chip small { font-size: 11px; color: var(--ink2); max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-chip:active { transform: scale(.95); }

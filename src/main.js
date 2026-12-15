@@ -56,6 +56,14 @@ function currentPool() {
   return pool;
 }
 
+// 2·3단계는 1단계에서 익힌 구동사로만 (설정에서 끌 수 있음)
+function stagePool(n) {
+  let pool = currentPool();
+  if (n >= 2 && P.settings().learnedOnly) pool = pool.filter((e) => P.learned(e.id));
+  if (n === 3) pool = pool.filter((e) => e.blank);
+  return pool;
+}
+
 function rangeLabel() {
   const s = P.settings();
   let what = '전체';
@@ -73,9 +81,14 @@ function renderHome() {
     h('span', { class: 'hero-heart' }, '💕'),
     person('woman', 'up', 1, { interactive: false }),
   );
+  const learnedN = ALL.filter((e) => P.learned(e.id)).length;
+  const gate = P.settings().learnedOnly;
   const cards = STAGES.map((st) => {
     const sum = P.stageSummary(ALL, st.n);
     const pct = total ? Math.round((sum.ok / total) * 100) : 0;
+    const meta = st.n >= 2 && gate
+      ? (learnedN ? `1단계에서 익힌 ${learnedN}개로 연습 · 맞힘 ${sum.ok}` : '🔒 1단계에서 익힌 구동사가 여기 나와요')
+      : sum.tried ? `맞힌 구동사 ${sum.ok} / ${total}` : '아직 시작 전';
     return h('button', { class: `stage-card s${st.n}`, type: 'button', onclick: () => startStage(st) },
       h('div', { class: 'sc-icon' }, st.icon),
       h('div', { class: 'sc-main' },
@@ -83,13 +96,12 @@ function renderHome() {
         h('div', { class: 'sc-title' }, st.title),
         h('div', { class: 'sc-why' }, st.why),
         h('div', { class: 'sc-bar' }, h('div', { class: 'sc-fill', style: `width:${pct}%` })),
-        h('div', { class: 'sc-meta' }, sum.tried ? `맞힌 구동사 ${sum.ok} / ${total}` : '아직 시작 전'),
+        h('div', { class: 'sc-meta' }, meta),
       ),
       h('div', { class: 'sc-go' }, '›'),
     );
   });
   const wrongCount = ALL.filter((e) => P.isWrong(e.id)).length;
-  const s = P.settings();
 
   app.replaceChildren(h('div', { class: 'screen home' },
     h('header', { class: 'home-head' },
@@ -110,13 +122,8 @@ function renderHome() {
     h('div', { class: 'home-tools' },
       h('button', { class: 'tool-btn', type: 'button', onclick: renderWordList }, '📖 단어장'),
       h('button', {
-        class: `tool-btn${s.wrongOnly ? ' on' : ''}`, type: 'button', disabled: !wrongCount && !s.wrongOnly,
-        onclick: () => {
-          P.setSetting('wrongOnly', !s.wrongOnly);
-          toast(!s.wrongOnly ? `틀린 구동사 ${wrongCount}개만 나와요` : '다시 전체 범위로 나와요');
-          renderHome();
-        },
-      }, s.wrongOnly ? '✓ 오답만 푸는 중' : `🔁 오답 ${wrongCount}`),
+        class: `tool-btn${P.settings().wrongOnly ? ' on' : ''}`, type: 'button', onclick: openRange,
+      }, `📝 오답 ${wrongCount}`),
       h('button', { class: 'tool-btn', type: 'button', onclick: openSettings }, '⚙️ 설정'),
     ),
     h('footer', { class: 'home-foot' },
@@ -138,10 +145,15 @@ function pickRound(pool, stageN) {
   }, Math.min(ROUND_SIZE, pool.length));
 }
 
-function startStage(st, roundOverride) {
-  let pool = currentPool();
-  if (st.n === 3) pool = pool.filter((e) => e.blank);
-  if (!roundOverride && !pool.length) { toast('이 범위에는 문제가 없어요. 범위를 바꿔 주세요'); return; }
+async function startStage(st, roundOverride) {
+  const pool = stagePool(st.n);
+  if (!roundOverride && !pool.length) {
+    if (st.n >= 2 && P.settings().learnedOnly && currentPool().length) {
+      if (await confirmDialog('아직 1단계에서 익힌 구동사가 없어요. 1단계 짝 맞추기부터 해 볼까요?', { yes: '1단계 하기', no: '닫기' })) startStage(STAGES[0]);
+    } else toast('이 범위에는 문제가 없어요. 범위를 바꿔 주세요');
+    return;
+  }
+  if (!roundOverride && st.n >= 2 && P.settings().learnedOnly && pool.length < ROUND_SIZE) toast(`1단계에서 익힌 ${pool.length}개로 연습해요`);
   const round = roundOverride || pickRound(pool, st.n);
   stopSpeaking();
 
@@ -230,6 +242,8 @@ function renderResult(st, res, round) {
   if (stars >= 2) sfx.fanfare();
 
   const next = STAGES[st.n];
+  // 방금 이 판에서 만난 구동사 그대로 다음 단계로 (3단계는 예문 빈칸이 있는 것만)
+  const nextRound = next && shuffle(next.n === 3 ? round.filter((e) => e.blank) : round);
   app.replaceChildren(h('div', { class: 'screen result' },
     h('section', { class: `result-card s${st.n}` },
       h('div', { class: 'result-stage' }, `${st.icon} ${st.n}단계 · ${st.title}`),
@@ -244,7 +258,7 @@ function renderResult(st, res, round) {
     h('div', { class: 'result-actions' },
       missed.length > 0 && h('button', { class: 'btn primary big', type: 'button', onclick: () => startStage(st, shuffle(missed)) }, `틀린 ${missed.length}개만 다시 풀기`),
       h('button', { class: `btn ${missed.length ? 'ghost' : 'primary'} big`, type: 'button', onclick: () => startStage(st) }, '한 판 더'),
-      next && ratio >= 0.7 && h('button', { class: 'btn next big', type: 'button', onclick: () => startStage(next) }, `${next.icon} ${next.n}단계 ${next.title} 도전 →`),
+      next && nextRound.length > 0 && h('button', { class: 'btn next big', type: 'button', onclick: () => startStage(next, nextRound) }, `${next.icon} 방금 ${nextRound.length}개로 ${next.n}단계 ${next.title} →`),
       h('button', { class: 'btn ghost big', type: 'button', onclick: renderHome }, '홈으로'),
     ),
     missed.length
@@ -254,11 +268,34 @@ function renderResult(st, res, round) {
   window.scrollTo(0, 0);
 }
 
+// ---------- 오답 목록 ----------
+function mistakesSection(onPractice, wrongBtn) {
+  const groups = STAGES.map((st) => {
+    const items = ALL.filter((e) => P.isWrong(e.id, st.n));
+    items.sort((a, b) => (P.itemStage(b.id, st.n).at || 0) - (P.itemStage(a.id, st.n).at || 0));
+    return { st, items };
+  }).filter((g) => g.items.length);
+  const total = new Set(groups.flatMap((g) => g.items.map((e) => e.id))).size;
+  return h('section', { class: 'mistakes' },
+    h('div', { class: 'mk-head' }, h('h3', {}, `📝 내 오답 (${total}개)`), total > 0 && wrongBtn),
+    total
+      ? groups.map(({ st, items }) => h('div', { class: 'mk-group' },
+        h('div', { class: 'mk-title' }, `${st.icon} ${st.n}단계 · ${st.title}`,
+          h('button', { class: 'mk-go', type: 'button', onclick: () => onPractice(st, items) }, `${Math.min(items.length, ROUND_SIZE)}개 다시 풀기 →`)),
+        h('div', { class: 'mk-chips' }, items.map((e) => h('button', {
+          class: 'mk-chip', type: 'button', title: e.meaning, onclick: () => speak(e.phrase, { force: true }),
+        }, h('b', {}, e.phrase), h('small', {}, e.meaning.split(/[,;/]/)[0].trim())))),
+      ))
+      : h('p', { class: 'fine' }, '아직 틀린 구동사가 없어요. 틀리면 여기에 모여요.'),
+  );
+}
+
 // ---------- 범위 ----------
 function openRange() {
   const s = P.settings();
   const letters = new Set(s.letters);
   let wrongOnly = s.wrongOnly;
+  let learnedOnly = s.learnedOnly;
   const counts = {};
   for (const e of ALL) counts[e.letter] = (counts[e.letter] || 0) + 1;
   const keys = Object.keys(counts).sort();
@@ -266,13 +303,18 @@ function openRange() {
 
   const allChip = h('button', { class: 'chip all', type: 'button' }, `전체 ${ALL.length}개`);
   const chips = keys.map((L) => h('button', { class: 'chip letter', type: 'button' }, h('b', {}, L), h('small', {}, String(counts[L]))));
-  const wrongBtn = h('button', { class: 'chip wrong', type: 'button', disabled: !wrongN && !wrongOnly }, `🔁 틀린 것만 (${wrongN}개)`);
+  const wrongBtn = h('button', { class: 'chip wrong', type: 'button', disabled: !wrongN && !wrongOnly }, `🔁 틀린 것만 출제`);
+  const learnedN = ALL.filter((e) => P.learned(e.id)).length;
+  const gateBtns = [true, false].map((v) => h('button', { class: 'opt-card', type: 'button', onclick: () => { learnedOnly = v; sync(); } },
+    h('b', {}, v ? '🔒 1단계에서 익힌 것만' : '🌐 범위 전체'),
+    h('span', {}, v ? `지금 ${learnedN}개 · 추천` : '안 배운 구동사도 나와요')));
   const info = h('p', { class: 'range-info' });
 
   const sync = () => {
     allChip.classList.toggle('on', letters.size === 0);
     chips.forEach((c, i) => c.classList.toggle('on', letters.has(keys[i])));
     wrongBtn.classList.toggle('on', wrongOnly);
+    gateBtns.forEach((b, i) => b.classList.toggle('on', [true, false][i] === learnedOnly));
     let pool = ALL;
     if (letters.size) pool = pool.filter((e) => letters.has(e.letter));
     if (wrongOnly) pool = pool.filter((e) => P.isWrong(e.id));
@@ -286,16 +328,24 @@ function openRange() {
   wrongBtn.addEventListener('click', () => { wrongOnly = !wrongOnly; sync(); });
   sync();
 
+  const practice = (st, items) => {
+    close();
+    startStage(st, shuffle(items).slice(0, ROUND_SIZE));
+  };
   const close = modal(h('div', { class: 'range-modal' },
     h('h2', {}, '어디까지 공부할까요?'),
-    h('p', { class: 'fine' }, '알파벳을 여러 개 고를 수 있어요'),
-    h('div', { class: 'chip-row' }, allChip, wrongBtn),
+    mistakesSection(practice, wrongBtn),
+    h('div', { class: 'opt-label' }, '알파벳 (여러 개 고를 수 있어요)'),
+    h('div', { class: 'chip-row' }, allChip),
     h('div', { class: 'letter-grid' }, chips),
     info,
+    h('div', { class: 'opt-label' }, '2·3단계에 나올 구동사'),
+    h('div', { class: 'opt-cards' }, gateBtns),
     h('button', {
       class: 'btn primary big', type: 'button', onclick: () => {
         P.setSetting('letters', [...letters].sort());
         P.setSetting('wrongOnly', wrongOnly);
+        P.setSetting('learnedOnly', learnedOnly);
         close();
         renderHome();
       },

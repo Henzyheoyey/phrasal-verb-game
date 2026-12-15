@@ -209,8 +209,9 @@ async function startStage(st, roundOverride) {
     answer(entry, ok, extra = {}) {
       P.record(entry.id, st.n, ok);
       res.items.push({ entry, ok, ...extra });
-      if (ok) {
-        res.score++;
+      const credit = extra.credit ?? (ok ? 1 : 0);
+      res.score += credit;
+      if (credit === 1) {
         res.combo++;
         res.maxCombo = Math.max(res.maxCombo, res.combo);
       } else res.combo = 0;
@@ -236,8 +237,9 @@ function renderResult(st, res, round) {
   const n = round.length;
   const ratio = n ? res.score / n : 0;
   const stars = ratio >= 0.9 ? 3 : ratio >= 0.7 ? 2 : ratio >= 0.4 ? 1 : 0;
-  const msg = ['괜찮아요, 한 번 더 해 봐요!', '조금씩 늘고 있어요!', '잘했어요! 👍', '완벽해요! 🎉'][stars];
+  const msg = stars === 3 && res.score < n ? '거의 완벽해요! 👏' : ['괜찮아요, 한 번 더 해 봐요!', '조금씩 늘고 있어요!', '잘했어요! 👍', '완벽해요! 🎉'][stars];
   const missed = res.items.filter((x) => !x.ok).map((x) => x.entry);
+  const fixes = res.items.filter((x) => x.ok && x.grammar?.length);
   const times = res.items.filter((x) => x.ok && x.time != null).map((x) => x.time);
   const avg = times.length ? times.reduce((a, b) => a + b, 0) / times.length : null;
   if (stars >= 2) sfx.fanfare();
@@ -262,9 +264,14 @@ function renderResult(st, res, round) {
       next && nextRound.length > 0 && h('button', { class: 'btn next big', type: 'button', onclick: () => startStage(next, nextRound) }, `${next.icon} 방금 ${nextRound.length}개로 ${next.n}단계 ${next.title} →`),
       h('button', { class: 'btn ghost big', type: 'button', onclick: renderHome }, '홈으로'),
     ),
+    fixes.length > 0 && h('section', { class: 'missed' }, h('h3', {}, `✏️ 문법 다시 보기 ${fixes.length}개 (½점)`),
+      fixes.map((x) => h('div', { class: 'fix-card' },
+        h('div', { class: 'fix-said' }, '🗣️ “', x.heard, '”'),
+        stage2.grammarBox(x.grammar),
+        h('div', { class: 'fix-model' }, '원문: ', x.entry.exampleEn)))),
     missed.length
       ? h('section', { class: 'missed' }, h('h3', {}, `다시 볼 구동사 ${missed.length}개`), missed.map((e) => entryCard(e)))
-      : h('p', { class: 'all-clear' }, '틀린 문제가 하나도 없어요! 👏'),
+      : !fixes.length && h('p', { class: 'all-clear' }, '틀린 문제가 하나도 없어요! 👏'),
   ));
   window.scrollTo(0, 0);
 }

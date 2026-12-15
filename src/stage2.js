@@ -3,6 +3,7 @@
 //  - 문장으로: ‘그 사람이 나한테 데이트 신청했어!’ → “He asked me out!” (구동사를 넣어 말하면 통과)
 import { h, sleep } from './util.js';
 import { speak, stopSpeaking, canRecognize, createRecognizer, voiceMatch } from './speech.js';
+import { bestGrammar } from './grammar.js';
 import { sfx } from './sfx.js';
 import { burst, toast, exampleEl } from './ui.js';
 import * as P from './progress.js';
@@ -45,10 +46,13 @@ export async function play(ctx) {
       if (!ctx.alive()) return;
     }
 
-    ctx.answer(entry, r.ok, { time: r.time });
+    // 구동사는 맞혔지만 문법에 큰 실수가 있으면 반만 (½점)
+    const partial = r.ok && r.grammar?.length > 0;
+    ctx.answer(entry, r.ok, { time: r.time, credit: partial ? 0.5 : undefined, grammar: r.grammar, heard: r.heard });
     if (q.mode === 'mic') {
       ui.showResult(r);
-      if (r.ok) { sfx.ok(); burst(ui.ring, ['⚡', '✨', '💥'], 7); } else sfx.bad();
+      if (partial) sfx.ok();
+      else if (r.ok) { sfx.ok(); burst(ui.ring, ['⚡', '✨', '💥'], 7); } else sfx.bad();
       await sleep(250);
       const say = q.kind === 'sentence' ? entry.exampleEn : entry.phrase;
       await ui.waitNext(auto ? (q.kind === 'sentence' ? 1800 : 1300) : null, speak(say));
@@ -139,6 +143,13 @@ function overlapPct(said, model) {
   return Math.round((m.filter((w) => sset.has(w)).length / m.length) * 100);
 }
 
+// 문법에서 짚을 부분
+export function grammarBox(issues) {
+  return h('div', { class: 'grammar-box' },
+    h('div', { class: 'gb-title' }, '✏️ 문법 체크'),
+    issues.map((x) => h('div', { class: 'gb-row' }, h('b', {}, x.label), ' ', x.text)));
+}
+
 // ---------- 문제 화면 ----------
 function questionUI(ctx, entry, q, togglePause, isAuto) {
   const sentence = q.kind === 'sentence';
@@ -223,10 +234,13 @@ function questionUI(ctx, entry, q, togglePause, isAuto) {
     showResult(r) {
       cancelAnimationFrame(raf);
       ring.classList.remove('running', 'hurry', 'talking');
-      ring.classList.add(r.ok ? 'good' : 'over');
-      num.textContent = r.ok ? '✓' : '✗';
+      const half = r.ok && r.grammar?.length > 0;
+      ring.classList.add(half ? 'half' : r.ok ? 'good' : 'over');
+      num.textContent = half ? '△' : r.ok ? '✓' : '✗';
       if (sentence) {
-        status.textContent = r.ok
+        status.textContent = half
+          ? '구동사는 통과! 문법을 조금 다듬어요 (½점)'
+          : r.ok
           ? `통과! 구동사를 넣어 말했어요 (${r.time.toFixed(1)}초 만에 시작) ⚡`
           : r.late ? '구동사는 맞았지만 시작이 늦었어요 ⏰'
             : r.timeout ? '시간 초과! 다음엔 더 빨리 ⏰' : `구동사가 안 들렸어요 → ${entry.phrase}`;
@@ -237,6 +251,7 @@ function questionUI(ctx, entry, q, togglePause, isAuto) {
             : r.timeout ? '시간 초과! 다음엔 더 빨리 ⏰' : '아쉬워요, 정답은…';
       }
       result.replaceChildren(
+        ...(half ? [grammarBox(r.grammar)] : []),
         ...(sentence && r.heard ? [h('div', { class: 'match-pct' }, `원문 단어 ${overlapPct(r.heard, entry.exampleEn)}% 사용`)] : []),
         ...answerBlock(r.ok ? 'ok' : 'bad'),
       );
@@ -334,9 +349,9 @@ function askMic(ctx, entry, q, ui) {
       if (!sentence) graceTimer = setTimeout(() => finish({ ok: false, timeout: speechAt == null }), GRACE_MS);
     }
 
-    const judge = (ok) => {
+    const judge = (ok, extra = {}) => {
       if (!ok) return finish({ ok: false });
-      if (speechAt <= limitMs + START_SLACK_MS) finish({ ok: true, time: Math.min(speechAt, limitMs) / 1000 });
+      if (speechAt <= limitMs + START_SLACK_MS) finish({ ok: true, time: Math.min(speechAt, limitMs) / 1000, ...extra });
       else finish({ ok: false, late: true });
     };
 
@@ -364,8 +379,10 @@ function askMic(ctx, entry, q, ui) {
         ui.setHeard(heardText);
         if (!isFinal) return;
         const hit = voiceMatch(alts, entry, 3) || voiceMatch([heardText], entry, 3);
+        const prevFinals = finals;
         finals = heardText;
-        if (hit) judge(true);
+        // 문법: 인식 후보 중 가장 괜찮은 것으로 (인식 오류로 깎이지 않게)
+        if (hit) judge(true, { grammar: bestGrammar([heardText, ...alts.map((a) => `${prevFinals} ${a}`.trim())], entry) });
         else silenceTimer = setTimeout(() => finish({ ok: false }), SENTENCE_SILENCE_MS);
       },
       error: (err) => {

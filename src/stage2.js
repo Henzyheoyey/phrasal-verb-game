@@ -5,6 +5,7 @@ import { h, sleep } from './util.js';
 import { speak, stopSpeaking, canRecognize, createRecognizer, voiceMatch } from './speech.js';
 import { checkGrammar } from './grammar.js';
 import { sfx } from './sfx.js';
+import * as F from './fun.js';
 import { burst, toast, exampleEl } from './ui.js';
 import * as P from './progress.js';
 
@@ -46,13 +47,22 @@ export async function play(ctx) {
       if (!ctx.alive()) return;
     }
 
-    // 구동사는 맞혔지만 문법에 큰 실수가 있으면 반만 (½점)
-    const partial = r.ok && r.grammar?.length > 0;
-    ctx.answer(entry, r.ok, { time: r.time, credit: partial ? 0.5 : undefined, grammar: r.grammar, heard: r.heard });
+    // 구동사를 놓쳤어도 제대로 된 문장이면 문법도 봐 줘요
+    if (q.mode === 'mic' && q.kind === 'sentence' && r.heard && !r.grammar && overlapPct(r.heard, entry.exampleEn) >= 40) {
+      ui.setStatus('✏️ 문법 확인 중…');
+      r.grammar = await checkGrammar([r.heard], entry);
+      if (!ctx.alive()) return;
+    }
+    const score = scoreOf(entry, q, r);
+    ctx.answer(entry, r.ok, { time: r.time, score, grammar: r.grammar, heard: r.heard, anchor: q.mode === 'mic' ? ui.ring : null });
     if (q.mode === 'mic') {
-      ui.showResult(r);
-      if (partial) sfx.ok();
-      else if (r.ok) { sfx.ok(); burst(ui.ring, ['⚡', '✨', '💥'], 7); } else sfx.bad();
+      ui.showResult(r, score);
+      const t = F.tierOf(score.pts);
+      if (t === 'perfect') { sfx.perfect(); burst(ui.ring, ['⚡', '✨', '💥'], 10); }
+      else if (t === 'great') { sfx.ok(); burst(ui.ring, ['✨', '⚡'], 6); }
+      else if (t === 'good') sfx.ok();
+      else if (t === 'almost') sfx.soft();
+      else sfx.bad();
       await sleep(250);
       const say = q.kind === 'sentence' ? entry.exampleEn : entry.phrase;
       await ui.waitNext(auto ? (q.kind === 'sentence' ? 1800 : 1300) : null, speak(say));
@@ -104,11 +114,12 @@ function intro(ctx) {
         onclick: () => { limits[kind] = n; sync(); },
       }, `${n}초${i === (kind === 'phrase' ? 0 : 1) ? ' (기본)' : ''}`)));
       howto.replaceChildren(...(kind === 'phrase'
-        ? ['한글 뜻이 뜨면 ', h('b', {}, `${limits.phrase}초 안에`), ' 영어 구동사를 말하기 시작하세요.']
+        ? ['한글 뜻이 뜨면 ', h('b', {}, `${limits.phrase}초 안에`), ' 영어 구동사를 말하기 시작하세요.',
+          h('div', { class: 'score-rule' }, '100점 = 구동사 70 · 속도 30 (절반 시간 안에 시작하면 속도 만점)')]
         : ['한글 문장이 뜨면 ', h('b', {}, `${limits.sentence}초 안에`), ' 영어로 말하기 시작하세요.', h('br'),
           '구동사를 넣어서 말하면 통과! 원문과 얼마나 비슷한지도 알려 줘요.',
           h('div', { class: 'grammar-box rules' },
-            h('div', { class: 'gb-title' }, `✏️ 문법 체크 — 큰 실수는 ½점${mode === 'mic' ? '' : ' (🎤 마이크 채점일 때)'}`),
+            h('div', { class: 'gb-title' }, `100점 = 구동사 40 · 원문과 비슷함 25 · 문법 25 · 속도 10${mode === 'mic' ? '' : ' (🎤 마이크 채점일 때)'}`),
             [['시제', '원문이 과거면 과거로 → came up with'],
               ['주어-동사 일치', 'he gives up · they give up · it doesn’t'],
               ['동사원형', 'didn’t / can / to 뒤엔 원형 → didn’t give up'],
@@ -141,6 +152,28 @@ function intro(ctx) {
       }, '시작하기'),
     ));
   });
+}
+
+// ---------- 점수 (문제마다 100점) ----------
+//  구동사만: 구동사 70 + 속도 30
+//  문장으로: 구동사 40 + 원문과 비슷함 25 + 문법 25 + 속도 10
+//  늦게 시작하면 구동사 점수는 절반, 속도는 0
+function scoreOf(entry, q, r) {
+  if (q.mode !== 'mic') return F.make([F.part('스스로 채점', r.ok ? 100 : 0, 100)]);
+  const hit = r.ok || r.late;
+  const t = r.time ?? r.started;
+  const timeNote = t != null && hit ? `${t.toFixed(1)}초` : '';
+  const verb = (max) => F.part('구동사', r.ok ? max : r.late ? max / 2 : 0, max, r.ok ? entry.phrase : r.late ? '늦게 시작' : '안 들렸어요');
+  if (q.kind === 'phrase') return F.make([verb(70), F.part('속도', r.ok ? F.speedPts(t, q.limit, 30) : 0, 30, timeNote)]);
+  const ov = r.heard ? overlapPct(r.heard, entry.exampleEn) : 0;
+  const said = hit || ov >= 40;
+  const n = r.grammar?.length || 0;
+  return F.make([
+    verb(40),
+    F.part('원문과 비슷함', 25 * Math.min(1, ov / 80), 25, r.heard ? `단어 ${ov}%` : ''),
+    F.part('문법', said ? 25 * F.grammarFactor(r.grammar || []) : 0, 25, said ? (n ? `실수 ${n}개` : '깔끔') : ''),
+    F.part('속도', r.ok ? F.speedPts(t, q.limit, 10) : 0, 10, timeNote),
+  ]);
 }
 
 // 원문 단어를 얼마나 썼는지 (0~100)
@@ -240,28 +273,21 @@ function questionUI(ctx, entry, q, togglePause, isAuto) {
       result.replaceChildren();
       controls.replaceChildren();
     },
-    showResult(r) {
+    showResult(r, score) {
       cancelAnimationFrame(raf);
       ring.classList.remove('running', 'hurry', 'talking');
-      const half = r.ok && r.grammar?.length > 0;
-      ring.classList.add(half ? 'half' : r.ok ? 'good' : 'over');
-      num.textContent = half ? '△' : r.ok ? '✓' : '✗';
-      if (sentence) {
-        status.textContent = half
-          ? '구동사는 통과! 문법을 조금 다듬어요 (½점)'
-          : r.ok
-          ? `통과! 구동사를 넣어 말했어요 (${r.time.toFixed(1)}초 만에 시작) ⚡`
-          : r.late ? '구동사는 맞았지만 시작이 늦었어요 ⏰'
-            : r.timeout ? '시간 초과! 다음엔 더 빨리 ⏰' : `구동사가 안 들렸어요 → ${entry.phrase}`;
-      } else {
-        status.textContent = r.ok
-          ? `정답! ${r.time.toFixed(1)}초 만에 말했어요 ⚡`
-          : r.late ? '맞았지만 시간이 지났어요 ⏰'
-            : r.timeout ? '시간 초과! 다음엔 더 빨리 ⏰' : '아쉬워요, 정답은…';
-      }
+      ring.classList.add(F.ringClass(score.pts));
+      F.countUp(num, 0, score.pts, 550);
+      const t = F.tierOf(score.pts);
+      const sec = r.time != null ? ` · ${r.time.toFixed(1)}초` : '';
+      status.textContent = r.ok
+        ? { perfect: `완벽해요!${sec}`, great: `아주 좋아요!${sec}`, good: `통과! 조금만 더 다듬어요${sec}`, almost: `통과! 다듬을 게 있어요${sec}`, miss: '통과' }[t]
+        : r.late ? '맞았지만 시작이 늦었어요'
+          : r.timeout ? '시간 초과! 다음엔 더 빨리'
+            : sentence ? `구동사가 안 들렸어요 → ${entry.phrase}` : '아쉬워요, 정답은…';
       result.replaceChildren(
-        ...(half ? [grammarBox(r.grammar)] : []),
-        ...(sentence && r.heard ? [h('div', { class: 'match-pct' }, `원문 단어 ${overlapPct(r.heard, entry.exampleEn)}% 사용`)] : []),
+        ...(score.pts > 0 ? [F.partsBox(score)] : []),
+        ...(r.grammar?.length ? [grammarBox(r.grammar)] : []),
         ...answerBlock(r.ok ? 'ok' : 'bad'),
       );
     },
@@ -323,7 +349,7 @@ function askMic(ctx, entry, q, ui) {
       [deadlineTimer, graceTimer, readyTimer, quietTimer, silenceTimer, maxTimer].forEach(clearTimeout);
       ui.stopRing();
       try { rec.abort(); } catch { /* 이미 끝남 */ }
-      resolve({ ...r, heard: heardText });
+      resolve({ ...r, heard: heardText, started: speechAt != null ? speechAt / 1000 : null });
     };
     ctx.onCleanup(() => { done = true; try { rec?.abort(); } catch { /* */ } });
 
@@ -361,7 +387,7 @@ function askMic(ctx, entry, q, ui) {
     const judge = (ok, extra = {}) => {
       if (!ok) return finish({ ok: false });
       if (speechAt <= limitMs + START_SLACK_MS) finish({ ok: true, time: Math.min(speechAt, limitMs) / 1000, ...extra });
-      else finish({ ok: false, late: true });
+      else finish({ ok: false, late: true, ...extra });
     };
 
     rec = createRecognizer({

@@ -5,7 +5,8 @@ import { speak, stopSpeaking, pickVoice } from './speech.js';
 import { voiceSelect, bestIsNatural } from './voices.js';
 import { person } from './characters.js';
 import { entryCard, modal, confirmDialog, toast } from './ui.js';
-import { sfx } from './sfx.js';
+import { sfx, setStreak } from './sfx.js';
+import * as F from './fun.js';
 import * as stage1 from './stage1.js';
 import * as stage2 from './stage2.js';
 import * as stage3 from './stage3.js';
@@ -160,11 +161,12 @@ async function startStage(st, roundOverride) {
 
   let alive = true;
   const cleanups = [];
-  const res = { items: [], score: 0, combo: 0, maxCombo: 0 };
+  const res = { items: [], total: 0, combo: 0, maxCombo: 0 };
 
   const fill = h('div', { class: 'prog-fill' });
   const count = h('span', { class: 'prog-count' }, `1 / ${round.length}`);
-  const scoreEl = h('b', {}, '0');
+  const pill = F.scorePill('이번 판 점수');
+  setStreak(0);
   const comboEl = h('span', { class: 'combo' });
   const body = h('main', { class: 'stage-body' });
 
@@ -187,9 +189,8 @@ async function startStage(st, roundOverride) {
         h('div', { class: 'prog-meta' }, h('span', {}, `${st.icon} ${st.n}단계 · ${st.title}`), count),
         h('div', { class: 'prog-track' }, fill),
       ),
-      h('div', { class: 'scorebox' }, comboEl, h('span', { class: 'star' }, '⭐'), scoreEl),
+      h('div', { class: 'scorebox' }, comboEl, pill.el),
     ),
-    h('p', { class: 'stage-goal' }, '🎯 ', st.why),
     body,
   ));
   window.scrollTo(0, 0);
@@ -208,18 +209,18 @@ async function startStage(st, roundOverride) {
     },
     answer(entry, ok, extra = {}) {
       P.record(entry.id, st.n, ok);
-      res.items.push({ entry, ok, ...extra });
-      const credit = extra.credit ?? (ok ? 1 : 0);
-      res.score += credit;
-      if (credit === 1) {
-        res.combo++;
-        res.maxCombo = Math.max(res.maxCombo, res.combo);
-      } else res.combo = 0;
-      scoreEl.textContent = String(res.score);
+      const score = extra.score || F.make([F.part('정답', ok ? 100 : 0, 100)]);
+      res.items.push({ entry, ok, ...extra, score });
+      res.total += score.pts;
+      pill.set(Math.round(res.total / res.items.length));
+      F.floatPoints(extra.anchor, pill.el, score.pts);
+      if (score.pts >= 80) { res.combo++; res.maxCombo = Math.max(res.maxCombo, res.combo); } else res.combo = 0;
+      setStreak(res.combo);
       comboEl.textContent = res.combo >= 2 ? `🔥${res.combo}` : '';
       comboEl.classList.remove('pop');
       void comboEl.offsetWidth;
       if (res.combo >= 2) comboEl.classList.add('pop');
+      if ([3, 5, 10, 15, 20].includes(res.combo)) setTimeout(() => { F.streakBanner(`${res.combo}연속! 🔥`); sfx.streak(); }, 350);
       fill.style.width = `${(res.items.length / round.length) * 100}%`;
     },
   };
@@ -234,15 +235,22 @@ async function startStage(st, roundOverride) {
 
 // ---------- 결과 ----------
 function renderResult(st, res, round) {
-  const n = round.length;
-  const ratio = n ? res.score / n : 0;
-  const stars = ratio >= 0.9 ? 3 : ratio >= 0.7 ? 2 : ratio >= 0.4 ? 1 : 0;
-  const msg = stars === 3 && res.score < n ? '거의 완벽해요! 👏' : ['괜찮아요, 한 번 더 해 봐요!', '조금씩 늘고 있어요!', '잘했어요! 👍', '완벽해요! 🎉'][stars];
+  const n = res.items.length || 1;
+  const pct = Math.round(res.total / n);
+  const stars = pct >= 90 ? 3 : pct >= 70 ? 2 : pct >= 40 ? 1 : 0;
+  const msg = ['완벽해요!', '거의 완벽해요!', '잘했어요!', '조금씩 늘고 있어요', '괜찮아요, 한 번 더 해 봐요'][pct >= 98 ? 0 : pct >= 85 ? 1 : pct >= 70 ? 2 : pct >= 40 ? 3 : 4];
+  const best = P.settings().best || {};
+  const prevBest = best[st.n];
+  const newBest = prevBest != null && pct > prevBest;
+  if (prevBest == null || pct > prevBest) P.setSetting('best', { ...best, [st.n]: pct });
+  const perfectN = res.items.filter((x) => x.score.pts >= 100).length;
+  const detailed = res.items.some((x) => x.score.parts.length > 1);
   const missed = res.items.filter((x) => !x.ok).map((x) => x.entry);
-  const fixes = res.items.filter((x) => x.ok && x.grammar?.length);
+  const fixes = res.items.filter((x) => x.heard && x.grammar?.length);
   const times = res.items.filter((x) => x.ok && x.time != null).map((x) => x.time);
   const avg = times.length ? times.reduce((a, b) => a + b, 0) / times.length : null;
-  if (stars >= 2) sfx.fanfare();
+  if (stars >= 2) setTimeout(() => sfx.fanfare(), 500);
+  if (pct >= 80) setTimeout(() => F.confetti(pct >= 95 ? 110 : 70), 700);
 
   const next = STAGES[st.n];
   // 방금 이 판에서 만난 구동사 그대로 다음 단계로 (3단계는 예문 빈칸이 있는 것만)
@@ -250,13 +258,15 @@ function renderResult(st, res, round) {
   app.replaceChildren(h('div', { class: 'screen result' },
     h('section', { class: `result-card s${st.n}` },
       h('div', { class: 'result-stage' }, `${st.icon} ${st.n}단계 · ${st.title}`),
-      h('div', { class: 'stars' }, [0, 1, 2].map((i) => h('span', { class: i < stars ? 'on' : '' }, '★'))),
-      h('div', { class: 'result-score' }, h('b', {}, String(res.score)), ` / ${n}`),
+      F.resultDial(pct),
+      h('div', { class: 'stars' }, [0, 1, 2].map((i) => h('span', { class: i < stars ? 'on' : '', style: `animation-delay:${900 + i * 180}ms` }, '★'))),
       h('p', { class: 'result-msg' }, msg),
+      newBest && h('div', { class: 'best-badge' }, '🏆 ', `최고 기록 갱신! (전 ${prevBest}%)`),
       h('div', { class: 'result-meta' },
+        perfectN > 0 && h('span', {}, `100점 ${perfectN}개`),
         res.maxCombo >= 2 && h('span', {}, `최고 콤보 🔥${res.maxCombo}`),
-        avg != null && h('span', {}, `평균 반응 ${avg.toFixed(1)}초 ⚡`),
-      ),
+        avg != null && h('span', {}, `평균 반응 ${avg.toFixed(1)}초`),
+        !newBest && prevBest != null && h('span', {}, `내 최고 ${prevBest}%`)),
     ),
     h('div', { class: 'result-actions' },
       missed.length > 0 && h('button', { class: 'btn primary big', type: 'button', onclick: () => startStage(st, shuffle(missed)) }, `틀린 ${missed.length}개만 다시 풀기`),
@@ -264,7 +274,12 @@ function renderResult(st, res, round) {
       next && nextRound.length > 0 && h('button', { class: 'btn next big', type: 'button', onclick: () => startStage(next, nextRound) }, `${next.icon} 방금 ${nextRound.length}개로 ${next.n}단계 ${next.title} →`),
       h('button', { class: 'btn ghost big', type: 'button', onclick: renderHome }, '홈으로'),
     ),
-    fixes.length > 0 && h('section', { class: 'missed' }, h('h3', {}, `✏️ 문법 다시 보기 ${fixes.length}개 (½점)`),
+    detailed && h('section', { class: 'qscores' }, h('h3', {}, '문제별 점수'),
+      res.items.map((x) => h('div', { class: `qs-row ${F.ringClass(x.score.pts)}` },
+        h('span', { class: 'qs-label' }, x.entry.phrase),
+        h('span', { class: 'qs-bar' }, h('i', { style: `width:${x.score.pts}%` })),
+        h('b', { class: 'qs-num' }, x.score.pts)))),
+    fixes.length > 0 && h('section', { class: 'missed' }, h('h3', {}, `✏️ 문법 다시 보기 ${fixes.length}개`),
       fixes.map((x) => h('div', { class: 'fix-card' },
         h('div', { class: 'fix-said' }, '🗣️ “', x.heard, '”'),
         stage2.grammarBox(x.grammar),

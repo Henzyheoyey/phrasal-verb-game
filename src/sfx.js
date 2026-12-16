@@ -27,9 +27,17 @@ function tone(freq, at, dur, type = 'sine', gain = 0.12) {
   o.stop(t + dur + 0.05);
 }
 
+// The right-answer chime climbs a semitone per answer in a streak (up to an octave)
+let streak = 0;
+export function setStreak(n) { streak = n; }
+const up = () => Math.pow(2, Math.min(streak, 12) / 12);
+
 export const sfx = {
   tap() { tone(560, 0, 0.07, 'sine', 0.06); },
-  ok() { tone(660, 0, 0.14); tone(990, 0.1, 0.26); },
+  ok() { const k = up(); tone(660 * k, 0, 0.14); tone(990 * k, 0.1, 0.26); },
+  perfect() { const k = up(); [784, 988, 1175, 1568].forEach((f, i) => tone(f * k, i * 0.055, 0.2, 'sine', 0.09)); },
+  streak() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, i * 0.06, 0.22, 'square', 0.04)); },
+  soft() { tone(520, 0, 0.12, 'sine', 0.08); tone(620, 0.09, 0.2, 'sine', 0.07); },
   bad() { tone(240, 0, 0.22, 'triangle', 0.14); tone(180, 0.12, 0.3, 'triangle', 0.12); },
   go() { tone(880, 0, 0.08, 'sine', 0.07); },
   fanfare() { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.11, 0.28, 'triangle', 0.1)); },
